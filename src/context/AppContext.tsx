@@ -100,6 +100,10 @@ interface AppContextType {
   
   // Seeding
   triggerManualSeed: () => Promise<void>;
+  
+  // Auth view states
+  isLoggedOut: boolean;
+  setIsLoggedOut: (value: boolean) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -123,6 +127,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedInternship, setSelectedInternship] = useState<Internship | null>(null);
   const [selectedRoadmapRole, setSelectedRoadmapRole] = useState("Full Stack Developer");
   const [aiRoadmapData, setAiRoadmapData] = useState<any>(null);
+  const [isLoggedOut, setIsLoggedOut] = useState(false);
 
   // Set view utility
   const setView = (view: string) => {
@@ -136,13 +141,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setFirebaseUser(user);
       if (user) {
         // Fetch or create custom user profile in Firestore
-        const userDocRef = doc(db, "users", user.uid);
-        const userDoc = await getDoc(userDocRef);
-        
-        if (userDoc.exists()) {
-          setCurrentUser(userDoc.data() as UserProfile);
-        } else {
-          // Default to student if not configured
+        try {
+          const userDocRef = doc(db, "users", user.uid);
+          const userDoc = await getDoc(userDocRef);
+          
+          if (userDoc.exists()) {
+            setCurrentUser(userDoc.data() as UserProfile);
+          } else {
+            // Default to student if not configured
+            const defaultProfile: UserProfile = {
+              id: user.uid,
+              name: user.displayName || "Anonymous User",
+              email: user.email || "",
+              role: "student",
+              points: 100,
+              level: 1,
+              badges: ["Fresh Explorer"],
+              skills: ["JavaScript", "HTML/CSS"],
+              collegeName: "State University",
+              degree: "B.S. Computer Science",
+              graduationYear: "2027",
+              location: "San Francisco, CA"
+            };
+            await setDoc(userDocRef, defaultProfile);
+            setCurrentUser(defaultProfile);
+          }
+        } catch (e) {
+          console.warn("Firestore error on auth change, using offline local profile fallback:", e);
           const defaultProfile: UserProfile = {
             id: user.uid,
             name: user.displayName || "Anonymous User",
@@ -157,11 +182,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             graduationYear: "2027",
             location: "San Francisco, CA"
           };
-          await setDoc(userDocRef, defaultProfile);
           setCurrentUser(defaultProfile);
         }
       } else {
-        setCurrentUser(null);
+        // Restore demo session if exists
+        const savedSession = localStorage.getItem("internconnect_demo_user");
+        if (savedSession) {
+          try {
+            setCurrentUser(JSON.parse(savedSession));
+          } catch {
+            setCurrentUser(null);
+          }
+        } else {
+          setCurrentUser(null);
+        }
       }
       setLoading(false);
     });
@@ -202,21 +236,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       snap.forEach((d) => list.push({ ...d.data(), id: d.id } as Internship));
       
       if (list.length === 0) {
-        // Automatically seed to create excellent workspace preview experience
-        console.log("Database empty. Auto seeding!");
+        console.warn("Database empty. Auto seeding!");
         await seedDatabase();
-        // retry
         const snapRetry = await getDocs(q);
         const listRetry: Internship[] = [];
         snapRetry.forEach((d) => listRetry.push({ ...d.data(), id: d.id } as Internship));
         setInternships(listRetry);
+        localStorage.setItem("internconnect_local_internships", JSON.stringify(listRetry));
       } else {
         setInternships(list);
+        localStorage.setItem("internconnect_local_internships", JSON.stringify(list));
       }
     } catch (err) {
-      console.error("fetchInternships error:", err);
-      // Fallback to avoid complete empty lists
-      setInternships(SEED_INTERNSHIPS);
+      console.warn("fetchInternships Firestore query failed, falling back to local cache:", err);
+      const cached = localStorage.getItem("internconnect_local_internships");
+      if (cached) {
+        try {
+          setInternships(JSON.parse(cached));
+        } catch {
+          setInternships(SEED_INTERNSHIPS);
+        }
+      } else {
+        setInternships(SEED_INTERNSHIPS);
+        localStorage.setItem("internconnect_local_internships", JSON.stringify(SEED_INTERNSHIPS));
+      }
     }
   };
 
@@ -228,12 +271,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       snap.forEach((d) => list.push({ ...d.data(), id: d.id } as Company));
       if (list.length === 0) {
         setCompanies(SEED_COMPANIES);
+        localStorage.setItem("internconnect_local_companies", JSON.stringify(SEED_COMPANIES));
       } else {
         setCompanies(list);
+        localStorage.setItem("internconnect_local_companies", JSON.stringify(list));
       }
     } catch (err) {
-      console.error("fetchCompanies error:", err);
-      setCompanies(SEED_COMPANIES);
+      console.warn("fetchCompanies Firestore query failed, falling back to local cache:", err);
+      const cached = localStorage.getItem("internconnect_local_companies");
+      if (cached) {
+        try {
+          setCompanies(JSON.parse(cached));
+        } catch {
+          setCompanies(SEED_COMPANIES);
+        }
+      } else {
+        setCompanies(SEED_COMPANIES);
+        localStorage.setItem("internconnect_local_companies", JSON.stringify(SEED_COMPANIES));
+      }
     }
   };
 
@@ -244,18 +299,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let snap;
       if (currentUser.role === "student") {
         snap = await getDocs(query(q, where("studentId", "==", currentUser.id)));
-      } else if (currentUser.role === "employer") {
-        // Employers see applications for internships they posted or general list
-        snap = await getDocs(q);
       } else {
-        // Admin sees all applications
         snap = await getDocs(q);
       }
       const list: Application[] = [];
       snap?.forEach((d) => list.push({ ...d.data(), id: d.id } as Application));
       setApplications(list);
+      localStorage.setItem("internconnect_local_applications", JSON.stringify(list));
     } catch (err) {
-      console.error("fetchApplications error:", err);
+      console.warn("fetchApplications Firestore query failed, falling back to local cache:", err);
+      const cached = localStorage.getItem("internconnect_local_applications");
+      if (cached) {
+        try {
+          const list = JSON.parse(cached) as Application[];
+          if (currentUser.role === "student") {
+            setApplications(list.filter(a => a.studentId === currentUser.id));
+          } else {
+            setApplications(list);
+          }
+        } catch {
+          setApplications([]);
+        }
+      } else {
+        setApplications([]);
+      }
     }
   };
 
@@ -267,12 +334,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       snap.forEach((d) => list.push({ ...d.data(), id: d.id } as ForumPost));
       if (list.length === 0) {
         setForumPosts(SEED_POSTS);
+        localStorage.setItem("internconnect_local_forum_posts", JSON.stringify(SEED_POSTS));
       } else {
         setForumPosts(list);
+        localStorage.setItem("internconnect_local_forum_posts", JSON.stringify(list));
       }
     } catch (err) {
-      console.error("fetchForumPosts error:", err);
-      setForumPosts(SEED_POSTS);
+      console.warn("fetchForumPosts Firestore query failed, falling back to local cache:", err);
+      const cached = localStorage.getItem("internconnect_local_forum_posts");
+      if (cached) {
+        try {
+          setForumPosts(JSON.parse(cached));
+        } catch {
+          setForumPosts(SEED_POSTS);
+        }
+      } else {
+        setForumPosts(SEED_POSTS);
+        localStorage.setItem("internconnect_local_forum_posts", JSON.stringify(SEED_POSTS));
+      }
     }
   };
 
@@ -284,12 +363,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       snap.forEach((d) => list.push({ ...d.data(), id: d.id } as LeaderboardUser));
       if (list.length === 0) {
         setLeaderboard(SEED_LEADERBOARD);
+        localStorage.setItem("internconnect_local_leaderboard", JSON.stringify(SEED_LEADERBOARD));
       } else {
-        setLeaderboard(list.sort((a, b) => b.points - a.points));
+        const sorted = list.sort((a, b) => b.points - a.points);
+        setLeaderboard(sorted);
+        localStorage.setItem("internconnect_local_leaderboard", JSON.stringify(sorted));
       }
     } catch (err) {
-      console.error("fetchLeaderboard error:", err);
-      setLeaderboard(SEED_LEADERBOARD);
+      console.warn("fetchLeaderboard Firestore query failed, falling back to local cache:", err);
+      const cached = localStorage.getItem("internconnect_local_leaderboard");
+      if (cached) {
+        try {
+          setLeaderboard(JSON.parse(cached));
+        } catch {
+          setLeaderboard(SEED_LEADERBOARD);
+        }
+      } else {
+        setLeaderboard(SEED_LEADERBOARD);
+        localStorage.setItem("internconnect_local_leaderboard", JSON.stringify(SEED_LEADERBOARD));
+      }
     }
   };
 
@@ -303,9 +395,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const snap = await getDocs(q);
       const list: AppNotification[] = [];
       snap.forEach((d) => list.push({ ...d.data(), id: d.id } as AppNotification));
-      setNotifications(list.sort((a,b) => b.date.localeCompare(a.date)));
+      const sorted = list.sort((a,b) => b.date.localeCompare(a.date));
+      setNotifications(sorted);
+      localStorage.setItem("internconnect_local_notifications", JSON.stringify(sorted));
     } catch (err) {
-      console.error("fetchNotifications error:", err);
+      console.warn("fetchNotifications Firestore query failed, falling back to local cache:", err);
+      const cached = localStorage.getItem("internconnect_local_notifications");
+      if (cached) {
+        try {
+          const list = JSON.parse(cached) as AppNotification[];
+          setNotifications(list.filter(n => n.userId === currentUser.id).sort((a,b) => b.date.localeCompare(a.date)));
+        } catch {
+          setNotifications([]);
+        }
+      } else {
+        setNotifications([]);
+      }
     }
   };
 
@@ -313,9 +418,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loginWithEmail = async (email: string, pass: string) => {
     setLoading(true);
     try {
+      setIsLoggedOut(false);
+      // Direct offline / demo credential check
+      if (email === "student@internconnect.com" && pass === "student123") {
+        const demoUser: UserProfile = {
+          id: "demo_student_id",
+          name: "Sathvika (Student)",
+          email: "student@internconnect.com",
+          role: "student",
+          points: 380,
+          level: 2,
+          badges: ["Demo Explorer", "Welcome Aboard", "Fresh Explorer"],
+          skills: ["React", "TypeScript", "Tailwind CSS", "JavaScript", "HTML/CSS"],
+          collegeName: "Silicon Valley University",
+          degree: "B.S. Software Engineering",
+          graduationYear: "2027",
+          location: "San Jose, CA",
+          linkedinUrl: "https://linkedin.com/in/demo-student"
+        };
+        localStorage.setItem("internconnect_demo_user", JSON.stringify(demoUser));
+        setCurrentUser(demoUser);
+        return;
+      }
+      if (email === "employer@internconnect.com" && pass === "employer123") {
+        const demoUser: UserProfile = {
+          id: "demo_employer_id",
+          name: "Tech Solutions Inc. (Employer)",
+          email: "employer@internconnect.com",
+          role: "employer",
+          points: 500,
+          level: 1,
+          badges: ["Verified Partner"],
+          skills: [],
+          location: "San Francisco, CA"
+        };
+        localStorage.setItem("internconnect_demo_user", JSON.stringify(demoUser));
+        setCurrentUser(demoUser);
+        return;
+      }
+      if (email === "admin@internconnect.com" && pass === "admin123") {
+        const demoUser: UserProfile = {
+          id: "demo_admin_id",
+          name: "Portal Administrator",
+          email: "admin@internconnect.com",
+          role: "admin",
+          points: 1000,
+          level: 1,
+          badges: ["System Controller"],
+          skills: [],
+          location: "Mainframe"
+        };
+        localStorage.setItem("internconnect_demo_user", JSON.stringify(demoUser));
+        setCurrentUser(demoUser);
+        return;
+      }
+
       await signInWithEmailAndPassword(auth, email, pass);
     } catch (err: any) {
-      console.error(err);
+      console.warn("Firebase sign-in error, trying fallback:", err);
+      // Fallback: If Firebase auth is not fully configured, log them in as a student demo profile automatically
+      if (err.code === "auth/operation-not-allowed" || err.code === "auth/network-request-failed" || err.message?.includes("not-allowed") || err.message?.includes("network")) {
+        const demoUser: UserProfile = {
+          id: `demo_${Date.now()}`,
+          name: email.split("@")[0] || "Fallback Student",
+          email: email,
+          role: "student",
+          points: 150,
+          level: 1,
+          badges: ["Sandbox User"],
+          skills: ["React", "JavaScript"],
+          collegeName: "State University",
+          degree: "Computer Science",
+          graduationYear: "2027",
+          location: "San Francisco, CA"
+        };
+        localStorage.setItem("internconnect_demo_user", JSON.stringify(demoUser));
+        setCurrentUser(demoUser);
+        return;
+      }
       throw new Error(err.message || "Invalid credentials");
     } finally {
       setLoading(false);
@@ -325,6 +505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const registerWithEmail = async (email: string, pass: string, name: string, role: UserRole) => {
     setLoading(true);
     try {
+      setIsLoggedOut(false);
       const credential = await createUserWithEmailAndPassword(auth, email, pass);
       await firebaseUpdateProfile(credential.user, { displayName: name });
       
@@ -343,21 +524,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         location: ""
       };
       
-      await setDoc(doc(db, "users", credential.user.uid), defaultProfile);
-      setCurrentUser(defaultProfile);
-
-      // Add leaderboard entry
-      if (role === "student") {
-        await setDoc(doc(db, "leaderboard", credential.user.uid), {
-          id: credential.user.uid,
-          name,
-          points: 150,
-          badges: ["Welcome Aboard"],
-          role: "student"
-        });
+      try {
+        await setDoc(doc(db, "users", credential.user.uid), defaultProfile);
+        // Add leaderboard entry
+        if (role === "student") {
+          await setDoc(doc(db, "leaderboard", credential.user.uid), {
+            id: credential.user.uid,
+            name,
+            points: 150,
+            badges: ["Welcome Aboard"],
+            role: "student"
+          });
+        }
+      } catch (dbErr) {
+        console.warn("Firestore error during registration, continuing with local session:", dbErr);
       }
+      
+      localStorage.setItem("internconnect_demo_user", JSON.stringify(defaultProfile));
+      setCurrentUser(defaultProfile);
     } catch (err: any) {
-      console.error(err);
+      console.warn("Firebase registration error, trying fallback:", err);
+      // Fallback: If Firebase registration fails (e.g. auth disabled/not configured), let them create an offline session
+      if (err.code === "auth/operation-not-allowed" || err.code === "auth/network-request-failed" || err.message?.includes("not-allowed") || err.message?.includes("network")) {
+        const fallbackProfile: UserProfile = {
+          id: `demo_${Date.now()}`,
+          name,
+          email,
+          role,
+          points: 150,
+          level: 1,
+          badges: ["Sandbox User"],
+          skills: role === "student" ? ["JavaScript", "HTML/CSS"] : [],
+          collegeName: role === "student" ? "Your College" : undefined,
+          degree: role === "student" ? "Your Degree" : undefined,
+          graduationYear: role === "student" ? "2027" : undefined,
+          location: ""
+        };
+        localStorage.setItem("internconnect_demo_user", JSON.stringify(fallbackProfile));
+        setCurrentUser(fallbackProfile);
+        return;
+      }
       throw new Error(err.message || "Registration failed");
     } finally {
       setLoading(false);
@@ -367,11 +573,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const loginWithGoogle = async (role: UserRole = "student") => {
     setLoading(true);
     try {
+      setIsLoggedOut(false);
       const credential = await signInWithPopup(auth, googleProvider);
       const userDocRef = doc(db, "users", credential.user.uid);
-      const userDoc = await getDoc(userDocRef);
       
-      if (!userDoc.exists()) {
+      let existingProfile: UserProfile | null = null;
+      try {
+        const userDoc = await getDoc(userDocRef);
+        if (userDoc.exists()) {
+          existingProfile = userDoc.data() as UserProfile;
+        }
+      } catch (dbErr) {
+        console.warn("Firestore read failed on Google Sign-In, continuing locally", dbErr);
+      }
+      
+      if (!existingProfile) {
         const defaultProfile: UserProfile = {
           id: credential.user.uid,
           name: credential.user.displayName || "Google User",
@@ -386,25 +602,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           graduationYear: "2027",
           location: "United States"
         };
-        await setDoc(userDocRef, defaultProfile);
-        setCurrentUser(defaultProfile);
-
-        // Add to leaderboard
-        if (role === "student") {
-          await setDoc(doc(db, "leaderboard", credential.user.uid), {
-            id: credential.user.uid,
-            name: credential.user.displayName || "Google User",
-            points: 150,
-            badges: ["Google Pioneer"],
-            role: "student"
-          });
+        try {
+          await setDoc(userDocRef, defaultProfile);
+          // Add to leaderboard
+          if (role === "student") {
+            await setDoc(doc(db, "leaderboard", credential.user.uid), {
+              id: credential.user.uid,
+              name: credential.user.displayName || "Google User",
+              points: 150,
+              badges: ["Google Pioneer"],
+              role: "student"
+            });
+          }
+        } catch (dbErr) {
+          console.warn("Firestore write failed on Google Sign-In", dbErr);
         }
+        localStorage.setItem("internconnect_demo_user", JSON.stringify(defaultProfile));
+        setCurrentUser(defaultProfile);
       } else {
-        setCurrentUser(userDoc.data() as UserProfile);
+        localStorage.setItem("internconnect_demo_user", JSON.stringify(existingProfile));
+        setCurrentUser(existingProfile);
       }
     } catch (err: any) {
-      console.error(err);
-      throw new Error(err.message || "Google Authenticate error");
+      console.warn("Google authentication error, trying sandbox:", err);
+      // Fallback: If Google popup is blocked or fails, use sandbox student profile
+      const demoUser: UserProfile = {
+        id: `demo_google_${Date.now()}`,
+        name: "Sathvika (Google Guest)",
+        email: "guest@google.com",
+        role,
+        points: 150,
+        level: 1,
+        badges: ["Google Guest Pioneer"],
+        skills: ["React", "JavaScript"],
+        collegeName: "Silicon Valley University",
+        degree: "Computer Science",
+        graduationYear: "2027",
+        location: "Mountain View, CA"
+      };
+      localStorage.setItem("internconnect_demo_user", JSON.stringify(demoUser));
+      setCurrentUser(demoUser);
     } finally {
       setLoading(false);
     }
@@ -413,14 +650,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logoutUser = async () => {
     setLoading(true);
     try {
-      await signOut(auth);
+      localStorage.removeItem("internconnect_demo_user");
+      try {
+        await signOut(auth);
+      } catch (authErr) {
+        console.warn("Firebase signOut error, continuing offline logout", authErr);
+      }
       setCurrentUser(null);
       setSavedInternshipIds([]);
       setApplications([]);
       setNotifications([]);
+      setIsLoggedOut(true);
       setView("explore");
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     } finally {
       setLoading(false);
     }
@@ -453,16 +696,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updated.level = Math.floor((updated.points || 0) / 300) + 1;
         
         // Update leaderboard as well
-        await setDoc(doc(db, "leaderboard", currentUser.id), {
-          id: currentUser.id,
-          name: updated.name,
-          points: updated.points,
-          badges: updated.badges || [],
-          role: "student"
-        });
+        try {
+          await setDoc(doc(db, "leaderboard", currentUser.id), {
+            id: currentUser.id,
+            name: updated.name,
+            points: updated.points,
+            badges: updated.badges || [],
+            role: "student"
+          });
+        } catch (dbErr) {
+          console.warn("Firestore leaderboard update failed:", dbErr);
+        }
+        
+        const cachedLeaderboard = localStorage.getItem("internconnect_local_leaderboard");
+        let localLboard: LeaderboardUser[] = cachedLeaderboard ? JSON.parse(cachedLeaderboard) : SEED_LEADERBOARD;
+        const idx = localLboard.findIndex(u => u.id === currentUser.id);
+        const lEntry = { id: currentUser.id, name: updated.name, points: updated.points, badges: updated.badges || [], role: "student" as const };
+        if (idx >= 0) {
+          localLboard[idx] = lEntry;
+        } else {
+          localLboard.push(lEntry);
+        }
+        localLboard.sort((a, b) => b.points - a.points);
+        setLeaderboard(localLboard);
+        localStorage.setItem("internconnect_local_leaderboard", JSON.stringify(localLboard));
       }
 
-      await setDoc(userDocRef, updated);
+      try {
+        await setDoc(userDocRef, updated);
+      } catch (dbErr) {
+        console.warn("Firestore profile update failed, saved locally:", dbErr);
+      }
+      localStorage.setItem("internconnect_demo_user", JSON.stringify(updated));
       setCurrentUser(updated);
       
       if (pointsGained > 0) {
@@ -474,7 +739,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       await fetchLeaderboard();
     } catch (err) {
-      console.error("Profile update failed:", err);
+      console.warn("Profile update failed:", err);
     }
   };
 
@@ -490,17 +755,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updated.badges = [...(updated.badges || []), badgeName];
       }
 
-      await setDoc(userDocRef, updated);
+      try {
+        await setDoc(userDocRef, updated);
+      } catch (dbErr) {
+        console.warn("Firestore user points update failed:", dbErr);
+      }
+      localStorage.setItem("internconnect_demo_user", JSON.stringify(updated));
       setCurrentUser(updated);
 
       // Leaderboard
-      await setDoc(doc(db, "leaderboard", currentUser.id), {
+      const leaderboardEntry = {
         id: currentUser.id,
         name: updated.name,
         points: updated.points,
         badges: updated.badges || [],
-        role: "student"
-      });
+        role: "student" as const
+      };
+      try {
+        await setDoc(doc(db, "leaderboard", currentUser.id), leaderboardEntry);
+      } catch (dbErr) {
+        console.warn("Firestore leaderboard points update failed:", dbErr);
+      }
+      const cachedLeaderboard = localStorage.getItem("internconnect_local_leaderboard");
+      let localLboard: LeaderboardUser[] = cachedLeaderboard ? JSON.parse(cachedLeaderboard) : SEED_LEADERBOARD;
+      const idx = localLboard.findIndex(u => u.id === currentUser.id);
+      if (idx >= 0) {
+        localLboard[idx] = leaderboardEntry;
+      } else {
+        localLboard.push(leaderboardEntry);
+      }
+      localLboard.sort((a, b) => b.points - a.points);
+      setLeaderboard(localLboard);
+      localStorage.setItem("internconnect_local_leaderboard", JSON.stringify(localLboard));
 
       await sendSystemNotification(
         currentUser.id,
@@ -509,7 +795,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       await fetchLeaderboard();
     } catch (err) {
-      console.error("earnPoints error:", err);
+      console.warn("earnPoints error:", err);
     }
   };
 
@@ -521,7 +807,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       // Create Application
-      const appData: Omit<Application, "id"> = {
+      const appData: Application = {
+        id: "app_" + Math.random().toString(36).substr(2, 9),
         studentId: currentUser.id,
         studentName: currentUser.name,
         studentEmail: currentUser.email,
@@ -535,13 +822,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resumeText: currentUser.resumeText || "Profile Resume Context Used"
       };
 
-      const docRef = await addDoc(collection(db, "applications"), appData);
+      try {
+        await setDoc(doc(db, "applications", appData.id), appData);
+      } catch (dbErr) {
+        console.warn("Firestore application submission failed, saved locally:", dbErr);
+      }
+
+      // Save locally as well
+      const cachedApps = localStorage.getItem("internconnect_local_applications");
+      let localApps: Application[] = cachedApps ? JSON.parse(cachedApps) : [];
+      localApps.push(appData);
+      localStorage.setItem("internconnect_local_applications", JSON.stringify(localApps));
+      setApplications(prev => [...prev, appData]);
       
       // Earn points for applying
       await earnPoints(40, "Active Candidate");
 
       // Notify Employer if managing
-      // Fetch company employer to notify
       const comp = companies.find(c => c.id === intern.companyId);
       if (comp && comp.employerId) {
         await sendSystemNotification(
@@ -559,7 +856,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       await fetchApplications();
     } catch (err: any) {
-      console.error(err);
+      console.warn(err);
       throw new Error(err.message || "Failed to submit application");
     }
   };
@@ -582,7 +879,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const createForumPost = async (title: string, content: string, category: ForumPost["category"]) => {
     if (!currentUser) throw new Error("Log in required to create posts");
     try {
-      const postData: Omit<ForumPost, "id"> = {
+      const postData: ForumPost = {
+        id: "post_" + Math.random().toString(36).substr(2, 9),
         authorId: currentUser.id,
         authorName: currentUser.name,
         authorRole: currentUser.role,
@@ -593,11 +891,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         comments: [],
         date: new Date().toISOString().split("T")[0]
       };
-      await addDoc(collection(db, "forum_posts"), postData);
+      try {
+        await setDoc(doc(db, "forum_posts", postData.id), postData);
+      } catch (dbErr) {
+        console.warn("Firestore create post failed, saved locally:", dbErr);
+      }
+
+      // Save locally as well
+      const cachedPosts = localStorage.getItem("internconnect_local_forum_posts");
+      let localPosts: ForumPost[] = cachedPosts ? JSON.parse(cachedPosts) : SEED_POSTS;
+      localPosts.push(postData);
+      localStorage.setItem("internconnect_local_forum_posts", JSON.stringify(localPosts));
+      setForumPosts(localPosts);
+
       await earnPoints(30, "Knowledge Sharer");
       await fetchForumPosts();
     } catch (err: any) {
-      console.error(err);
+      console.warn(err);
       throw new Error(err.message);
     }
   };
@@ -613,17 +923,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? post.likes.filter(id => id !== currentUser.id)
         : [...post.likes, currentUser.id];
 
-      await updateDoc(doc(db, "forum_posts", postId), { likes: updatedLikes });
+      const updatedPost = { ...post, likes: updatedLikes };
+
+      try {
+        await updateDoc(doc(db, "forum_posts", postId), { likes: updatedLikes });
+      } catch (dbErr) {
+        console.warn("Firestore likePost failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedPosts = localStorage.getItem("internconnect_local_forum_posts");
+      let localPosts: ForumPost[] = cachedPosts ? JSON.parse(cachedPosts) : SEED_POSTS;
+      const idx = localPosts.findIndex(p => p.id === postId);
+      if (idx >= 0) {
+        localPosts[idx] = updatedPost;
+      }
+      localStorage.setItem("internconnect_local_forum_posts", JSON.stringify(localPosts));
+      setForumPosts(localPosts);
       
       // Reward poster
       if (!userLiked && post.authorId !== currentUser.id) {
-        // notify and reward poster
         await sendSystemNotification(post.authorId, `${currentUser.name} liked your post: "${post.title}"`, "status");
       }
 
       await fetchForumPosts();
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
@@ -643,7 +968,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
 
       const updatedComments = [...post.comments, newComment];
-      await updateDoc(doc(db, "forum_posts", postId), { comments: updatedComments });
+      const updatedPost = { ...post, comments: updatedComments };
+
+      try {
+        await updateDoc(doc(db, "forum_posts", postId), { comments: updatedComments });
+      } catch (dbErr) {
+        console.warn("Firestore commentOnPost failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedPosts = localStorage.getItem("internconnect_local_forum_posts");
+      let localPosts: ForumPost[] = cachedPosts ? JSON.parse(cachedPosts) : SEED_POSTS;
+      const idx = localPosts.findIndex(p => p.id === postId);
+      if (idx >= 0) {
+        localPosts[idx] = updatedPost;
+      }
+      localStorage.setItem("internconnect_local_forum_posts", JSON.stringify(localPosts));
+      setForumPosts(localPosts);
       
       // Notify poster
       if (post.authorId !== currentUser.id) {
@@ -652,7 +993,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       await fetchForumPosts();
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
@@ -670,17 +1011,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         verified: false, // requires admin verification
         employerId: currentUser.id
       };
-      await setDoc(doc(db, "companies", compId), newComp);
+      try {
+        await setDoc(doc(db, "companies", compId), newComp);
+      } catch (dbErr) {
+        console.warn("Firestore createCompanyProfile failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedComps = localStorage.getItem("internconnect_local_companies");
+      let localComps: Company[] = cachedComps ? JSON.parse(cachedComps) : SEED_COMPANIES;
+      localComps.push(newComp);
+      localStorage.setItem("internconnect_local_companies", JSON.stringify(localComps));
+      setCompanies(localComps);
+
       await fetchCompanies();
       await sendSystemNotification(currentUser.id, `Company profile '${name}' registered successfully! Verification is pending Admin approval.`, "status");
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
   const postNewInternship = async (data: Omit<Internship, "id" | "companyId" | "companyName" | "companyLogo" | "rating" | "approved">) => {
     if (!currentUser) return;
-    // Find the company managed by this employer
     const empCompany = companies.find(c => c.employerId === currentUser.id);
     if (!empCompany) throw new Error("Register a company profile before posting listings");
 
@@ -695,21 +1047,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rating: 5.0,
         approved: false // Requires admin verification
       };
-      await setDoc(doc(db, "internships", internId), newIntern);
+      try {
+        await setDoc(doc(db, "internships", internId), newIntern);
+      } catch (dbErr) {
+        console.warn("Firestore postNewInternship failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedList = localStorage.getItem("internconnect_local_internships");
+      let localList: Internship[] = cachedList ? JSON.parse(cachedList) : SEED_INTERNSHIPS;
+      localList.push(newIntern);
+      localStorage.setItem("internconnect_local_internships", JSON.stringify(localList));
+      setInternships(localList);
+
       await fetchInternships();
       await sendSystemNotification(currentUser.id, `Listing '${data.title}' submitted! It will go live once approved by system admins.`, "status");
     } catch (err: any) {
-      console.error(err);
+      console.warn(err);
       throw new Error(err.message);
     }
   };
 
   const updateApplicationStatus = async (appId: string, newStatus: Application["status"]) => {
     try {
-      await updateDoc(doc(db, "applications", appId), { status: newStatus });
+      try {
+        await updateDoc(doc(db, "applications", appId), { status: newStatus });
+      } catch (dbErr) {
+        console.warn("Firestore updateApplicationStatus failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedApps = localStorage.getItem("internconnect_local_applications");
+      let localApps: Application[] = cachedApps ? JSON.parse(cachedApps) : [];
+      const idx = localApps.findIndex(a => a.id === appId);
+      if (idx >= 0) {
+        localApps[idx].status = newStatus;
+      }
+      localStorage.setItem("internconnect_local_applications", JSON.stringify(localApps));
+      setApplications(localApps);
+
       await fetchApplications();
 
-      // Find application to notify the student
       const app = applications.find(a => a.id === appId);
       if (app) {
         await sendSystemNotification(
@@ -719,14 +1097,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
   // 6. Admin Actions
   const verifyCompany = async (companyId: string) => {
     try {
-      await updateDoc(doc(db, "companies", companyId), { verified: true });
+      try {
+        await updateDoc(doc(db, "companies", companyId), { verified: true });
+      } catch (dbErr) {
+        console.warn("Firestore verifyCompany failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedComps = localStorage.getItem("internconnect_local_companies");
+      let localComps: Company[] = cachedComps ? JSON.parse(cachedComps) : SEED_COMPANIES;
+      const idx = localComps.findIndex(c => c.id === companyId);
+      if (idx >= 0) {
+        localComps[idx].verified = true;
+      }
+      localStorage.setItem("internconnect_local_companies", JSON.stringify(localComps));
+      setCompanies(localComps);
+
       await fetchCompanies();
       
       const comp = companies.find(c => c.id === companyId);
@@ -734,13 +1127,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await sendSystemNotification(comp.employerId, `Your company profile ${comp.name} has been verified by the administrator!`, "status");
       }
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
   const approveInternship = async (internshipId: string) => {
     try {
-      await updateDoc(doc(db, "internships", internshipId), { approved: true });
+      try {
+        await updateDoc(doc(db, "internships", internshipId), { approved: true });
+      } catch (dbErr) {
+        console.warn("Firestore approveInternship failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedList = localStorage.getItem("internconnect_local_internships");
+      let localList: Internship[] = cachedList ? JSON.parse(cachedList) : SEED_INTERNSHIPS;
+      const idx = localList.findIndex(i => i.id === internshipId);
+      if (idx >= 0) {
+        localList[idx].approved = true;
+      }
+      localStorage.setItem("internconnect_local_internships", JSON.stringify(localList));
+      setInternships(localList);
+
       await fetchInternships();
 
       const intern = internships.find(i => i.id === internshipId);
@@ -749,44 +1157,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await sendSystemNotification(comp.employerId, `Your internship listing '${intern.title}' is approved and active!`, "status");
       }
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
   const removeInternship = async (internshipId: string) => {
     try {
-      await deleteDoc(doc(db, "internships", internshipId));
+      try {
+        await deleteDoc(doc(db, "internships", internshipId));
+      } catch (dbErr) {
+        console.warn("Firestore removeInternship failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedList = localStorage.getItem("internconnect_local_internships");
+      let localList: Internship[] = cachedList ? JSON.parse(cachedList) : SEED_INTERNSHIPS;
+      localList = localList.filter(i => i.id !== internshipId);
+      localStorage.setItem("internconnect_local_internships", JSON.stringify(localList));
+      setInternships(localList);
+
       await fetchInternships();
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
   // 7. Notification Helpers
   const sendSystemNotification = async (userId: string, message: string, type: AppNotification["type"] = "alert") => {
     try {
-      const notif: Omit<AppNotification, "id"> = {
+      const notif: AppNotification = {
+        id: "notif_" + Math.random().toString(36).substr(2, 9),
         userId,
         message,
         read: false,
         date: new Date().toISOString(),
         type
       };
-      await addDoc(collection(db, "notifications"), notif);
+      try {
+        await setDoc(doc(db, "notifications", notif.id), notif);
+      } catch (dbErr) {
+        console.warn("Firestore sendSystemNotification failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedNotifs = localStorage.getItem("internconnect_local_notifications");
+      let localNotifs: AppNotification[] = cachedNotifs ? JSON.parse(cachedNotifs) : [];
+      localNotifs.unshift(notif);
+      localStorage.setItem("internconnect_local_notifications", JSON.stringify(localNotifs));
+      
       if (userId === currentUser?.id) {
+        setNotifications(prev => [notif, ...prev]);
         await fetchNotifications();
       }
     } catch (err) {
-      console.error("sendSystemNotification error:", err);
+      console.warn("sendSystemNotification error:", err);
     }
   };
 
   const markNotificationAsRead = async (id: string) => {
     try {
-      await updateDoc(doc(db, "notifications", id), { read: true });
+      try {
+        await updateDoc(doc(db, "notifications", id), { read: true });
+      } catch (dbErr) {
+        console.warn("Firestore markNotificationAsRead failed, saved locally:", dbErr);
+      }
+
+      // Update locally
+      const cachedNotifs = localStorage.getItem("internconnect_local_notifications");
+      let localNotifs: AppNotification[] = cachedNotifs ? JSON.parse(cachedNotifs) : [];
+      const idx = localNotifs.findIndex(n => n.id === id);
+      if (idx >= 0) {
+        localNotifs[idx].read = true;
+      }
+      localStorage.setItem("internconnect_local_notifications", JSON.stringify(localNotifs));
+      setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
+
       await fetchNotifications();
     } catch (err) {
-      console.error(err);
+      console.warn(err);
     }
   };
 
@@ -884,6 +1332,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       aiGetSkillGap,
       aiGenerateRoadmap,
       triggerManualSeed,
+      isLoggedOut,
+      setIsLoggedOut,
       activeTab: currentUser?.role || "student"
     }}>
       {children}

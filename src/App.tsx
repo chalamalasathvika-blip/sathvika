@@ -1,6 +1,7 @@
 import React from "react";
 import { AppProvider, useApp } from "./context/AppContext";
-import AuthPage from "./components/AuthPage";
+import LoginPage from "./components/LoginPage";
+import LogoutPage from "./components/LogoutPage";
 import Navbar from "./components/Navbar";
 import StudentDashboard from "./components/StudentDashboard";
 import StudentProfile from "./components/StudentProfile";
@@ -17,7 +18,7 @@ import LeaderboardView from "./components/LeaderboardView";
 import { Sparkles, FileSearch, HelpCircle, Trophy } from "lucide-react";
 
 function MainAppContent() {
-  const { currentUser, loading, currentView, setView } = useApp();
+  const { currentUser, loading, currentView, setView, isLoggedOut } = useApp();
 
   if (loading) {
     return (
@@ -30,7 +31,10 @@ function MainAppContent() {
 
   // Auth gate
   if (!currentUser) {
-    return <AuthPage />;
+    if (isLoggedOut) {
+      return <LogoutPage />;
+    }
+    return <LoginPage />;
   }
 
   // Render view depending on state

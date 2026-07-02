@@ -3,7 +3,7 @@ import { useApp } from "../context/AppContext";
 import { UserRole } from "../types";
 import { Briefcase, GraduationCap, Lock, Mail, Shield, User, Globe } from "lucide-react";
 
-export default function AuthPage() {
+export default function LoginPage() {
   const { loginWithEmail, registerWithEmail, loginWithGoogle } = useApp();
   
   const [isRegistering, setIsRegistering] = useState(false);
@@ -99,6 +99,72 @@ export default function AuthPage() {
                 }`}
               >
                 <Shield className="w-4 h-4 mb-1" />
+                Admin
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Demo Login Option */}
+          <div className="mb-6 p-4 bg-indigo-50/40 rounded-xl border border-indigo-100/50">
+            <span className="text-[10px] font-bold text-indigo-600 uppercase tracking-wider block mb-1">
+              ⚡ Sandbox Demo Entry
+            </span>
+            <p className="text-[11px] text-slate-500 mb-3 leading-relaxed">
+              Skip setup and instantly access pre-seeded dashboards to explore all features:
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  setError("");
+                  setLoading(true);
+                  try {
+                    await loginWithEmail("student@internconnect.com", "student123");
+                  } catch (err: any) {
+                    setError(err.message);
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="py-2 px-2 bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-indigo-700 rounded-lg text-[11px] font-semibold transition-all shadow-xs flex flex-col items-center gap-1 cursor-pointer"
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
+                Student
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setError("");
+                  setLoading(true);
+                  try {
+                    await loginWithEmail("employer@internconnect.com", "employer123");
+                  } catch (err: any) {
+                    setError(err.message);
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="py-2 px-2 bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-indigo-700 rounded-lg text-[11px] font-semibold transition-all shadow-xs flex flex-col items-center gap-1 cursor-pointer"
+              >
+                <Briefcase className="w-3.5 h-3.5 text-indigo-600" />
+                Employer
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setError("");
+                  setLoading(true);
+                  try {
+                    await loginWithEmail("admin@internconnect.com", "admin123");
+                  } catch (err: any) {
+                    setError(err.message);
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="py-2 px-2 bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-indigo-700 rounded-lg text-[11px] font-semibold transition-all shadow-xs flex flex-col items-center gap-1 cursor-pointer"
+              >
+                <Shield className="w-3.5 h-3.5 text-indigo-600" />
                 Admin
               </button>
             </div>
