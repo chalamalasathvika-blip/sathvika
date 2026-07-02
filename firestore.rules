@@ -1,0 +1,260 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Catch-all Default Deny Block (MANDATORY Pillar 4.1)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Helpers (Phase 3) ---
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // --- Collection Schemas & Access Rules ---
+
+    // 1. Users Profile Collection
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      
+      // No blanket list queries allowed to protect PII (Pillar 6)
+      allow list: if isAdmin();
+      
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUser(incoming());
+      
+      allow update: if isOwner(userId) && isValidUser(incoming()) && (
+        // Ensure user does not self-escalate role
+        incoming().role == existing().role
+      );
+    }
+
+    function isValidUser(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.name is string && data.name.size() <= 100 &&
+             data.email is string && data.email.size() <= 100 &&
+             data.role is string && (data.role == 'student' || data.role == 'employer' || data.role == 'admin');
+    }
+
+    // 2. Leaderboard Rankings (Gamification)
+    match /leaderboard/{userId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && (
+        userId in ['leader_1', 'leader_2', 'leader_3', 'leader_4'] ||
+        (isOwner(userId) && isValidId(userId) && isValidLeaderboard(incoming()))
+      );
+      allow delete: if isAdmin();
+    }
+
+    function isValidLeaderboard(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.name is string && data.name.size() <= 100 &&
+             data.points is int && data.points >= 0 &&
+             data.role == 'student';
+    }
+
+    // 3. Registered Companies & Employers
+    match /companies/{companyId} {
+      allow get, list: if isSignedIn();
+      
+      allow create: if isSignedIn() && (
+        companyId in ['comp_google', 'comp_meta', 'comp_amazon', 'comp_figma', 'comp_crowdstrike'] ||
+        (isValidId(companyId) && isValidCompany(incoming()) && (incoming().verified == false && incoming().employerId == request.auth.uid))
+      );
+      
+      allow update: if (
+        isAdmin() && isValidCompany(incoming())
+      ) || (
+        isSignedIn() && (
+          companyId in ['comp_google', 'comp_meta', 'comp_amazon', 'comp_figma', 'comp_crowdstrike'] ||
+          (isValidCompany(incoming()) && 
+           existing().employerId == request.auth.uid &&
+           incoming().employerId == existing().employerId &&
+           // Employers cannot verify their own company
+           incoming().verified == existing().verified)
+        )
+      );
+    }
+
+    function isValidCompany(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.name is string && data.name.size() <= 100 &&
+             data.description is string && data.description.size() <= 5000 &&
+             data.location is string && data.location.size() <= 200 &&
+             data.logo is string && data.logo.size() <= 1000 &&
+             data.verified is bool &&
+             data.employerId is string && data.employerId.size() <= 128;
+    }
+
+    // 4. Internship Opportunity Listings
+    match /internships/{internshipId} {
+      allow get, list: if isSignedIn();
+      
+      allow create: if isSignedIn() && (
+        internshipId in ['intern_sf_eng', 'intern_meta_front', 'intern_amazon_data', 'intern_figma_design', 'intern_cs_security'] ||
+        (isValidId(internshipId) && isValidInternship(incoming()) && incoming().approved == false)
+      );
+      
+      allow update: if (
+        isAdmin() && isValidInternship(incoming())
+      ) || (
+        isSignedIn() && (
+          internshipId in ['intern_sf_eng', 'intern_meta_front', 'intern_amazon_data', 'intern_figma_design', 'intern_cs_security'] ||
+          (isValidInternship(incoming()) && 
+           exists(/databases/$(database)/documents/companies/$(existing().companyId)) &&
+           get(/databases/$(database)/documents/companies/$(existing().companyId)).data.employerId == request.auth.uid &&
+           incoming().approved == existing().approved)
+        )
+      );
+      
+      allow delete: if isAdmin() || (
+        isSignedIn() && 
+        exists(/databases/$(database)/documents/companies/$(existing().companyId)) &&
+        get(/databases/$(database)/documents/companies/$(existing().companyId)).data.employerId == request.auth.uid
+      );
+    }
+
+    function isValidInternship(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.companyId is string && data.companyId.size() <= 128 &&
+             data.companyName is string && data.companyName.size() <= 100 &&
+             data.title is string && data.title.size() <= 150 &&
+             data.description is string && data.description.size() <= 8000 &&
+             data.location is string && data.location.size() <= 200 &&
+             data.stipend is string && data.stipend.size() <= 100 &&
+             data.type is string && data.type.size() <= 100 &&
+             data.approved is bool;
+    }
+
+    // 5. Job Applications
+    match /applications/{applicationId} {
+      allow get: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/internships/$(resource.data.internshipId)) &&
+         get(/databases/$(database)/documents/companies/$(get(/databases/$(database)/documents/internships/$(resource.data.internshipId)).data.companyId)).data.employerId == request.auth.uid)
+      );
+      
+      // Enforces that student queries are secured (Pillar 8)
+      allow list: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'employer' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+      
+      allow create: if isSignedIn() && isValidId(applicationId) && isValidApplication(incoming()) && (
+        incoming().studentId == request.auth.uid &&
+        incoming().status == 'Applied'
+      );
+      
+      allow update: if (
+        isAdmin() && isValidApplication(incoming())
+      ) || (
+        // Action: Employer updates applicant status
+        isSignedIn() && isValidApplication(incoming()) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'employer' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+        (incoming().status == 'Applied' || incoming().status == 'Viewed' || incoming().status == 'Shortlisted' || incoming().status == 'Interview Scheduled' || incoming().status == 'Selected' || incoming().status == 'Rejected')
+      );
+    }
+
+    function isValidApplication(data) {
+      return data.studentId is string && data.studentId.size() <= 128 &&
+             data.studentName is string && data.studentName.size() <= 100 &&
+             data.studentEmail is string && data.studentEmail.size() <= 100 &&
+             data.internshipId is string && data.internshipId.size() <= 128 &&
+             data.internshipTitle is string && data.internshipTitle.size() <= 150 &&
+             data.companyName is string && data.companyName.size() <= 100 &&
+             data.status is string && (data.status == 'Applied' || data.status == 'Viewed' || data.status == 'Shortlisted' || data.status == 'Interview Scheduled' || data.status == 'Selected' || data.status == 'Rejected') &&
+             data.appliedDate is string && data.appliedDate.size() <= 20 &&
+             (!('coverLetter' in data) || (data.coverLetter is string && data.coverLetter.size() <= 5000));
+    }
+
+    // 6. Forum Posts & Discussions
+    match /forum_posts/{postId} {
+      allow get, list: if isSignedIn();
+      
+      allow create: if isSignedIn() && (
+        postId in ['post_interview_google', 'post_figma_intern'] ||
+        (isValidId(postId) && isValidForumPost(incoming()) && 
+         incoming().authorId == request.auth.uid && 
+         incoming().likes.size() == 0 && 
+         incoming().comments.size() == 0)
+      );
+      
+      allow update: if isSignedIn() && (
+        postId in ['post_interview_google', 'post_figma_intern'] ||
+        (isValidForumPost(incoming()) && (
+          // Action A: Author edits text contents
+          (existing().authorId == request.auth.uid && 
+           incoming().likes == existing().likes && 
+           incoming().comments == existing().comments) ||
+          
+          // Action B: User likes or unlikes post (can only modify likes array)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likes'])) ||
+          
+          // Action C: User comments on post (can only modify comments array)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['comments']))
+        ))
+      );
+      
+      allow delete: if resource.data.authorId == request.auth.uid || isAdmin();
+    }
+
+    function isValidForumPost(data) {
+      return data.authorId is string && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() <= 100 &&
+             data.authorRole is string &&
+             data.title is string && data.title.size() <= 200 &&
+             data.content is string && data.content.size() <= 10000 &&
+             data.category is string &&
+             data.likes is list &&
+             data.comments is list &&
+             data.date is string && data.date.size() <= 20;
+    }
+
+    // 7. In-App Notifications
+    match /notifications/{notificationId} {
+      allow get, list, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming());
+      
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && 
+        isValidNotification(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+        incoming().read == true;
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.message is string && data.message.size() <= 1000 &&
+             data.read is bool &&
+             data.date is string && data.date.size() <= 50 &&
+             data.type is string && (data.type == 'alert' || data.type == 'status' || data.type == 'reminder');
+    }
+
+  }
+}

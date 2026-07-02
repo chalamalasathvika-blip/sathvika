@@ -1,0 +1,8 @@
+{
+  "name": "Remix: InternConnect",
+  "description": "Local Internship Finder platform where students discover and apply to nearby internships with AI resume analysis, matching recommendations, career roadmaps, and community forums.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

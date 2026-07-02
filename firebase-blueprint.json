@@ -1,0 +1,163 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Custom user profile stored in Firestore, mapping to auth credentials.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["student", "employer", "admin"] },
+        "points": { "type": "integer" },
+        "level": { "type": "integer" },
+        "badges": { "type": "array" },
+        "skills": { "type": "array" },
+        "collegeName": { "type": "string" },
+        "degree": { "type": "string" },
+        "graduationYear": { "type": "string" },
+        "location": { "type": "string" },
+        "linkedinUrl": { "type": "string" },
+        "resumeText": { "type": "string" },
+        "githubUrl": { "type": "string" },
+        "websiteUrl": { "type": "string" },
+        "bio": { "type": "string" }
+      },
+      "required": ["id", "name", "email", "role"]
+    },
+    "Internship": {
+      "title": "Internship Listing",
+      "description": "Details about a posted internship opportunity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "companyLogo": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "requirements": { "type": "array" },
+        "location": { "type": "string" },
+        "salary": { "type": "string" },
+        "type": { "type": "string" },
+        "duration": { "type": "string" },
+        "category": { "type": "string" },
+        "rating": { "type": "number" },
+        "approved": { "type": "boolean" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" }
+      },
+      "required": ["id", "companyId", "companyName", "title", "description", "location", "salary", "type", "approved"]
+    },
+    "Company": {
+      "title": "Company Profile",
+      "description": "Employer company profile details.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "location": { "type": "string" },
+        "logo": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "employerId": { "type": "string" }
+      },
+      "required": ["id", "name", "description", "location", "logo", "verified", "employerId"]
+    },
+    "Application": {
+      "title": "Internship Application",
+      "description": "Application submitted by a student for an internship.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "studentEmail": { "type": "string" },
+        "internshipId": { "type": "string" },
+        "internshipTitle": { "type": "string" },
+        "companyName": { "type": "string" },
+        "companyLogo": { "type": "string" },
+        "status": { "type": "string", "enum": ["Applied", "Under Review", "Shortlisted", "Rejected", "Accepted"] },
+        "appliedDate": { "type": "string" },
+        "coverLetter": { "type": "string" },
+        "resumeText": { "type": "string" }
+      },
+      "required": ["studentId", "studentName", "studentEmail", "internshipId", "internshipTitle", "companyName", "status", "appliedDate", "coverLetter"]
+    },
+    "ForumPost": {
+      "title": "Forum Post",
+      "description": "Community post created by a user, including comments and likes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string" },
+        "likes": { "type": "array" },
+        "comments": { "type": "array" },
+        "date": { "type": "string" }
+      },
+      "required": ["authorId", "authorName", "authorRole", "title", "content", "category", "likes", "comments", "date"]
+    },
+    "LeaderboardUser": {
+      "title": "Leaderboard User",
+      "description": "Summary of student points for highscore tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "points": { "type": "integer" },
+        "badges": { "type": "array" },
+        "role": { "type": "string" }
+      },
+      "required": ["id", "name", "points", "role"]
+    },
+    "AppNotification": {
+      "title": "Notification",
+      "description": "An in-app notification sent to a student or employer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "message": { "type": "string" },
+        "read": { "type": "boolean" },
+        "date": { "type": "string" },
+        "type": { "type": "string", "enum": ["alert", "status", "reminder"] }
+      },
+      "required": ["userId", "message", "read", "date", "type"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "User profile collection, with document ID matching auth user UID."
+    },
+    "internships/{internshipId}": {
+      "schema": "Internship",
+      "description": "All available internships postings."
+    },
+    "companies/{companyId}": {
+      "schema": "Company",
+      "description": "Company registration and profile information."
+    },
+    "applications/{applicationId}": {
+      "schema": "Application",
+      "description": "Student job/internship applications."
+    },
+    "forum_posts/{postId}": {
+      "schema": "ForumPost",
+      "description": "Forum discussions and posts."
+    },
+    "leaderboard/{userId}": {
+      "schema": "LeaderboardUser",
+      "description": "Leaderboard rankings for gamification."
+    },
+    "notifications/{notificationId}": {
+      "schema": "AppNotification",
+      "description": "In-app notifications for users."
+    }
+  }
+}
